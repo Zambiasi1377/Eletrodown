@@ -2,14 +2,11 @@ package com.example.eletrodown
 
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Environment
-import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -17,49 +14,59 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import coil.compose.AsyncImage
+import com.example.eletrodown.data.*
+import com.example.eletrodown.engine.EletrodownEngine
+import com.example.eletrodown.ui.theme.EletrodownTheme
+import com.example.eletrodown.ui.theme.EstiloDestaque
+import com.example.eletrodown.ui.theme.TemaApp
 import com.yausername.youtubedl_android.YoutubeDL
-import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
-
-data class OpcaoDownload(
-    val tipo: String, // "video" ou "audio"
-    val formato: String, // Original, MP4, MKV, WebM, 3GP, MP3, OPUS, AAC
-    val qualidade: String // 144p..Original, 32k..320k, etc.
-)
-
-data class ItemHistorico(
-    val arquivo: File,
-    val nome: String = arquivo.name
-)
-
-data class InfoMidia(
-    val titulo: String,
-    val duracaoSegundos: Long?
-)
 
 class MainActivity : ComponentActivity() {
     private val linkCompartilhado = mutableStateOf("")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        capturarIntentCompartilhamento(intent)
-
+        capturarIntent(intent)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    TelaEletrodown(linkInicial = linkCompartilhado.value)
+            val prefs = remember { EletrodownPreferences(this) }
+            var config by remember { mutableStateOf(prefs.carregar()) }
+
+            EletrodownTheme(tema = config.tema, destaque = config.destaque) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    EletrodownScaffold(
+                        linkInicial = linkCompartilhado.value,
+                        config = config,
+                        onConfigChange = { nova ->
+                            config = nova
+                            prefs.salvar(nova)
+                        },
+                        prefs = prefs
+                    )
                 }
             }
         }
@@ -67,547 +74,591 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        capturarIntentCompartilhamento(intent)
+        capturarIntent(intent)
     }
 
-    private fun capturarIntentCompartilhamento(intent: Intent?) {
+    private fun capturarIntent(intent: Intent?) {
         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
-            intent.getStringExtra(Intent.EXTRA_TEXT)?.let { texto ->
-                linkCompartilhado.value = texto.trim()
-            }
+            intent.getStringExtra(Intent.EXTRA_TEXT)?.let { linkCompartilhado.value = it.trim() }
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TelaEletrodown(linkInicial: String) {
+fun EletrodownScaffold(
+    linkInicial: String,
+    config: ConfigEletrodown,
+    onConfigChange: (ConfigEletrodown) -> Unit,
+    prefs: EletrodownPreferences
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    var abaAtual by remember { mutableIntStateOf(0) } // 0=Baixar, 1=Histórico, 2=Ajustes
     var url by remember { mutableStateOf(linkInicial) }
-    var status by remember { mutableStateOf("Pronto pra baixar.") }
-    var progresso by remember { mutableStateOf(0f) }
     var baixando by remember { mutableStateOf(false) }
-    var erroCompleto by remember { mutableStateOf<String?>(null) }
-    var processoIdAtual by remember { mutableStateOf<String?>(null) }
-
-    var mostrarModalFormato by remember { mutableStateOf(false) }
-    var infoMidia by remember { mutableStateOf<InfoMidia?>(null) }
+    var progresso by remember { mutableFloatStateOf(0f) }
+    var status by remember { mutableStateOf("Pronto para baixar.") }
+    var processoId by remember { mutableStateOf<String?>(null) }
+    var erroLog by remember { mutableStateOf<String?>(null) }
+    var mostrarModal by remember { mutableStateOf(false) }
     var carregandoInfo by remember { mutableStateOf(false) }
+    var infoMidia by remember { mutableStateOf<InfoMidia?>(null) }
+    var historico by remember { mutableStateOf(listarHistorico(context, prefs)) }
 
-    var historico by remember { mutableStateOf(listarHistorico(context)) }
+    // Filtros do histórico
+    var buscaHistorico by remember { mutableStateOf("") }
+    var filtroTipo by remember { mutableStateOf("todos") } // todos, video, audio
+    var atualizandoMotor by remember { mutableStateOf(false) }
 
     LaunchedEffect(linkInicial) {
-        if (linkInicial.isNotBlank()) {
-            url = linkInicial
-        }
-    }
-
-    fun limparArquivosPart(pasta: File) {
-        pasta.listFiles()?.forEach { arquivo ->
-            if (arquivo.name.endsWith(".part") || arquivo.name.endsWith(".ytdl")) {
-                arquivo.delete()
-            }
-        }
+        if (linkInicial.isNotBlank()) url = linkInicial
     }
 
     fun iniciarDownload(opcao: OpcaoDownload) {
         val linkLimpo = url.trim()
         if (linkLimpo.isBlank()) {
-            Toast.makeText(context, "Cola um link primeiro, gênio.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Cole um link primeiro.", Toast.LENGTH_SHORT).show()
             return
         }
-
         val tipoDir = if (opcao.tipo == "audio") Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_DOWNLOADS
-        val pastaDestino = File(context.getExternalFilesDir(tipoDir), "Eletrodown")
-        if (!pastaDestino.exists()) pastaDestino.mkdirs()
-
-        val idProcesso = "eletro_${System.currentTimeMillis()}"
-        processoIdAtual = idProcesso
+        val pastaPrivada = File(context.getExternalFilesDir(tipoDir), "Eletrodown").apply { mkdirs() }
+        val pastaPublica = if (opcao.tipo == "audio") config.pastaAudio else config.pastaVideo
+        val idProc = "eletro_${System.currentTimeMillis()}"
+        processoId = idProc
         baixando = true
-        erroCompleto = null
+        erroLog = null
         progresso = 0f
         status = "Preparando ${opcao.formato}..."
 
         scope.launch(Dispatchers.IO) {
             try {
-                withContext(Dispatchers.Main) {
-                    status = "Atualizando motor yt-dlp..."
-                }
-                try {
-                    YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
-                } catch (_: Exception) {
-                    // Se não conseguir atualizar agora, segue com o binário atual
-                }
-
-                val request = YoutubeDLRequest(linkLimpo)
-                request.addOption("-o", "${pastaDestino.absolutePath}/%(title)s.%(ext)s")
-                request.addOption("--no-mtime")
-
-                if (opcao.tipo == "video") {
-                    when (opcao.formato) {
-                        "Original" -> request.addOption("-f", "bestvideo+bestaudio/best")
-                        "MP4" -> {
-                            val filtroAltura = when (opcao.qualidade) {
-                                "144p" -> "[height<=144]"
-                                "360p" -> "[height<=360]"
-                                "480p" -> "[height<=480]"
-                                "720p" -> "[height<=720]"
-                                "1080p" -> "[height<=1080]"
-                                else -> ""
-                            }
-                            request.addOption(
-                                "-f",
-                                "bestvideo${filtroAltura}[ext=mp4]+bestaudio[ext=m4a]/best${filtroAltura}[ext=mp4]/best"
-                            )
-                            request.addOption("--merge-output-format", "mp4")
-                        }
-                        "MKV" -> {
-                            request.addOption("-f", "bestvideo+bestaudio/best")
-                            request.addOption("--merge-output-format", "mkv")
-                        }
-                        "WebM" -> {
-                            request.addOption("-f", "bestvideo[ext=webm]+bestaudio[ext=webm]/best[ext=webm]/best")
-                            request.addOption("--merge-output-format", "webm")
-                        }
-                        "3GP" -> {
-                            request.addOption("-f", "worstvideo+worstaudio/worst")
-                            request.addOption("--recode-video", "3gp")
-                            request.addOption(
-                                "--postprocessor-args",
-                                "ffmpeg:-s 176x144 -r 15 -c:v mpeg4 -b:v 128k -c:a aac -b:a 32k -ar 22050"
-                            )
-                        }
-                    }
-                } else {
-                    request.addOption("-x")
-                    when (opcao.formato) {
-                        "MP3" -> {
-                            request.addOption("--audio-format", "mp3")
-                            request.addOption("--audio-quality", opcao.qualidade.uppercase(Locale.ROOT))
-                        }
-                        "OPUS" -> {
-                            request.addOption("--audio-format", "opus")
-                            request.addOption("--audio-quality", "0")
-                        }
-                        "AAC" -> {
-                            request.addOption("--audio-format", "m4a")
-                            request.addOption("--audio-quality", "0")
-                        }
-                    }
-                }
-
-                YoutubeDL.getInstance().execute(request, idProcesso) { progress, etaInSeconds, line ->
+                val request = EletrodownEngine.montarRequest(
+                    url = linkLimpo,
+                    pastaDestino = pastaPrivada,
+                    opcao = opcao,
+                    nomePlaylist = if (infoMidia?.isPlaylist == true) infoMidia?.titulo else null
+                )
+                YoutubeDL.getInstance().execute(request, idProc) { progress, eta, line ->
                     scope.launch(Dispatchers.Main) {
                         progresso = (progress / 100f).coerceIn(0f, 1f)
-                        status = if (etaInSeconds > 0) {
-                            "Baixando... ${progress.toInt()}% (faltam ${etaInSeconds}s)"
-                        } else {
-                            line.take(60)
-                        }
+                        status = if (eta > 0) {
+                            "Baixando... ${progress.toInt()}% (faltam ${eta}s)"
+                        } else line.take(64)
                     }
                 }
-
-                exportarParaPublica(context, pastaDestino, opcao.tipo)
-
+                val arquivos = EletrodownEngine.exportarParaPastaPublica(
+                    context, pastaPrivada, pastaPublica, opcao.tipo == "audio"
+                )
+                arquivos.forEach { arq ->
+                    prefs.salvarMetaArquivo(arq.name, infoMidia?.thumbnailUrl, infoMidia?.authorOrEmpty().orEmpty())
+                }
                 withContext(Dispatchers.Main) {
-                    val nomePasta = if (opcao.tipo == "audio") "Music/Eletrodown" else "Download/Eletrodown"
-                    status = "Concluído! Salvo em $nomePasta."
+                    status = "Salvo em $pastaPublica"
                     progresso = 1f
                     baixando = false
-                    processoIdAtual = null
-                    historico = listarHistorico(context)
+                    processoId = null
+                    historico = listarHistorico(context, prefs)
                 }
             } catch (e: Exception) {
-                limparArquivosPart(pastaDestino)
+                pastaPrivada.walkTopDown()
+                    .filter { it.name.endsWith(".part") || it.name.endsWith(".ytdl") }
+                    .forEach { it.delete() }
                 withContext(Dispatchers.Main) {
                     baixando = false
-                    processoIdAtual = null
-                    val msg = e.message ?: "Erro desconhecido"
-                    if (msg.contains("cancel", ignoreCase = true) || msg.contains("destroyed", ignoreCase = true)) {
-                        status = "Download cancelado (lixo .part limpo)."
+                    processoId = null
+                    val msg = e.message.orEmpty()
+                    if (msg.contains("cancel", true) || msg.contains("destroyed", true)) {
+                        status = "Download cancelado."
                     } else {
-                        status = "Deu ruim no download."
-                        erroCompleto = e.stackTraceToString()
+                        status = "Falha no download."
+                        erroLog = e.stackTraceToString()
                     }
                 }
             }
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text("Eletrodown", style = MaterialTheme.typography.headlineMedium)
-
-        OutlinedTextField(
-            value = url,
-            onValueChange = { url = it },
-            label = { Text("Link do vídeo ou áudio") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedButton(
-                onClick = {
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    val texto = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
-                    if (texto.isNotBlank()) url = texto.trim()
-                },
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("Colar")
-            }
-
-            Button(
-                onClick = {
-                    if (url.isBlank()) {
-                        Toast.makeText(context, "Sem link não tem milagre.", Toast.LENGTH_SHORT).show()
-                        return@Button
-                    }
-                    mostrarModalFormato = true
-                    carregandoInfo = true
-                    infoMidia = null
-                    scope.launch(Dispatchers.IO) {
-                        val info = try {
-                            val raw = YoutubeDL.getInstance().getInfo(url.trim())
-                            InfoMidia(
-                                titulo = raw.title ?: "Sem título",
-                                duracaoSegundos = raw.duration?.toLong()?.takeIf { it > 0 }
-                            )
-                        } catch (_: Exception) {
-                            InfoMidia(titulo = "Não deu pra puxar o título agora", duracaoSegundos = null)
-                        }
-                        withContext(Dispatchers.Main) {
-                            infoMidia = info
-                            carregandoInfo = false
-                        }
-                    }
-                },
-                enabled = !baixando,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("Baixar")
-            }
-        }
-
-        if (baixando) {
-            LinearProgressIndicator(
-                progress = { progresso },
-                modifier = Modifier.fillMaxWidth()
-            )
-            Button(
-                onClick = {
-                    processoIdAtual?.let { id ->
-                        YoutubeDL.getInstance().destroyProcessById(id)
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Cancelar download")
-            }
-        }
-
-        Text(status, style = MaterialTheme.typography.bodyMedium)
-
-        if (erroCompleto != null) {
-            OutlinedButton(onClick = {
-                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("Erro Eletrodown", erroCompleto))
-                Toast.makeText(context, "Erro copiado!", Toast.LENGTH_SHORT).show()
-            }) {
-                Text("Copiar erro")
-            }
-        }
-
-        HorizontalDivider()
-        Text("Histórico recente", style = MaterialTheme.typography.titleMedium)
-
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(historico, key = { it.arquivo.absolutePath }) { item ->
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            text = item.nome,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { abrirArquivo(context, item.arquivo) }) {
-                                Text("Abrir")
-                            }
-                            TextButton(onClick = { compartilharArquivo(context, item.arquivo) }) {
-                                Text("Compartilhar")
-                            }
-                            TextButton(onClick = {
-                                if (item.arquivo.delete()) {
-                                    historico = listarHistorico(context)
-                                }
-                            }) {
-                                Text("Apagar")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (mostrarModalFormato) {
-        ModalBottomSheet(onDismissRequest = { mostrarModalFormato = false }) {
-            var aba by remember { mutableStateOf("video") }
-            val formatosVideo = listOf("Original", "MP4", "MKV", "WebM", "3GP")
-            val resolucoesMp4 = listOf("144p", "360p", "480p", "720p", "1080p", "Original")
-            val formatosAudio = listOf("MP3", "OPUS", "AAC")
-            val bitratesMp3 = listOf("32k", "64k", "96k", "128k", "192k", "320k")
-
-            var formatoSelecionado by remember { mutableStateOf("MP4") }
-            var qualidadeSelecionada by remember { mutableStateOf("720p") }
-
-            val tamanhoEstimadoTexto = remember(aba, formatoSelecionado, qualidadeSelecionada, infoMidia?.duracaoSegundos) {
-                estimarTamanhoTexto(
-                    tipo = aba,
-                    formato = formatoSelecionado,
-                    qualidade = qualidadeSelecionada,
-                    duracaoSegundos = infoMidia?.duracaoSegundos
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Eletrodown", fontWeight = FontWeight.Bold) },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
                 )
+            )
+        },
+        bottomBar = {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                NavigationBarItem(
+                    selected = abaAtual == 0,
+                    onClick = { abaAtual = 0 },
+                    icon = { Icon(Icons.Rounded.Download, null) },
+                    label = { Text("Baixar") }
+                )
+                NavigationBarItem(
+                    selected = abaAtual == 1,
+                    onClick = { abaAtual = 1 },
+                    icon = { Icon(Icons.Rounded.History, null) },
+                    label = { Text("Histórico") }
+                )
+                NavigationBarItem(
+                    selected = abaAtual == 2,
+                    onClick = { abaAtual = 2 },
+                    icon = { Icon(Icons.Rounded.Tune, null) },
+                    label = { Text("Ajustes") }
+                )
+            }
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            when (abaAtual) {
+                0 -> {
+                    OutlinedTextField(
+                        value = url,
+                        onValueChange = { url = it },
+                        label = { Text("Link do vídeo, áudio ou playlist") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                val texto = cm.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                                if (texto.isNotBlank()) url = texto.trim()
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Colar") }
+
+                        Button(
+                            onClick = {
+                                if (url.isBlank()) return@Button
+                                mostrarModal = true
+                                carregandoInfo = true
+                                infoMidia = null
+                                scope.launch(Dispatchers.IO) {
+                                    val info = runCatching { EletrodownEngine.buscarInfo(url.trim()) }.getOrNull()
+                                    withContext(Dispatchers.Main) {
+                                        infoMidia = info
+                                        carregandoInfo = false
+                                    }
+                                }
+                            },
+                            enabled = !baixando,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Escolher formato") }
+                    }
+
+                    if (baixando) {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                infoMidia?.thumbnailUrl?.let { thumb ->
+                                    AsyncImage(
+                                        model = thumb,
+                                        contentDescription = infoMidia?.titulo,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(140.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                    )
+                                }
+                                LinearProgressIndicator(progress = { progresso }, modifier = Modifier.fillMaxWidth())
+                                Text(status, style = MaterialTheme.typography.bodySmall)
+                                TextButton(onClick = { processoId?.let { YoutubeDL.getInstance().destroyProcessById(it) } }) {
+                                    Text("Cancelar", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    } else {
+                        Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+
+                    erroLog?.let { log ->
+                        OutlinedButton(onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("Erro Eletrodown", log))
+                            Toast.makeText(context, "Erro copiado!", Toast.LENGTH_SHORT).show()
+                        }) { Text("Copiar detalhes do erro") }
+                    }
+                }
+
+                1 -> {
+                    OutlinedTextField(
+                        value = buscaHistorico,
+                        onValueChange = { buscaHistorico = it },
+                        placeholder = { Text("Buscar no histórico...") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("todos" to "Todos", "video" to "Vídeo", "audio" to "Áudio").forEach { (id, rotulo) ->
+                            FilterChip(
+                                selected = filtroTipo == id,
+                                onClick = { filtroTipo = id },
+                                label = { Text(rotulo) }
+                            )
+                        }
+                    }
+                    val filtrados = historico.filter { item ->
+                        val bateTipo = filtroTipo == "todos" || item.tipo == filtroTipo
+                        val bateBusca = buscaHistorico.isBlank() ||
+                            item.nome.contains(buscaHistorico, true) ||
+                            item.formato.contains(buscaHistorico, true)
+                        bateTipo && bateBusca
+                    }
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(filtrados, key = { it.caminho }) { item ->
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AsyncImage(
+                                        model = item.thumbnailUrl,
+                                        contentDescription = item.nome,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(width = 84.dp, height = 52.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(item.nome, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            "${item.formato} · ${formatarTamanho(item.tamanhoBytes)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Row {
+                                            TextButton(onClick = { abrirArquivo(context, item.arquivo) }) { Text("Abrir") }
+                                            TextButton(onClick = { compartilharArquivo(context, item.arquivo) }) { Text("Enviar") }
+                                            TextButton(onClick = {
+                                                if (item.arquivo.delete()) historico = listarHistorico(context, prefs)
+                                            }) { Text("Apagar", color = MaterialTheme.colorScheme.error) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                2 -> {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        item {
+                            Text("Motor yt-dlp", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Última verificação: ${config.ultimaAtualizacaoYtdlp}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("stable" to "Stable", "nightly" to "Nightly").forEach { (id, rot) ->
+                                    FilterChip(
+                                        selected = config.canalYtdlp == id,
+                                        onClick = { onConfigChange(config.copy(canalYtdlp = id)) },
+                                        label = { Text(rot) }
+                                    )
+                                }
+                            }
+                            Button(
+                                enabled = !atualizandoMotor,
+                                onClick = {
+                                    atualizandoMotor = true
+                                    scope.launch(Dispatchers.IO) {
+                                        val res = runCatching {
+                                            EletrodownEngine.atualizarYtdlpManual(context, config.canalYtdlp)
+                                        }.getOrElse { "ERRO" }
+                                        val agora = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date())
+                                        withContext(Dispatchers.Main) {
+                                            atualizandoMotor = false
+                                            onConfigChange(config.copy(ultimaAtualizacaoYtdlp = "$agora ($res)"))
+                                            Toast.makeText(context, "yt-dlp: $res", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(if (atualizandoMotor) "Atualizando..." else "Atualizar yt-dlp agora")
+                            }
+                        }
+                        item {
+                            Text("Pastas de saída", style = MaterialTheme.typography.titleMedium)
+                            OutlinedTextField(
+                                value = config.pastaVideo,
+                                onValueChange = { onConfigChange(config.copy(pastaVideo = it)) },
+                                label = { Text("Pasta de vídeos") },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = config.pastaAudio,
+                                onValueChange = { onConfigChange(config.copy(pastaAudio = it)) },
+                                label = { Text("Pasta de áudios") },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Criar subpasta por playlist")
+                                Switch(
+                                    checked = config.subpastaPorPlaylist,
+                                    onCheckedChange = { onConfigChange(config.copy(subpastaPorPlaylist = it)) }
+                                )
+                            }
+                        }
+                        item {
+                            Text("Tema e cor", style = MaterialTheme.typography.titleMedium)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(TemaApp.entries) { t ->
+                                    FilterChip(
+                                        selected = config.tema == t,
+                                        onClick = { onConfigChange(config.copy(tema = t)) },
+                                        label = { Text(t.rotulo) }
+                                    )
+                                }
+                            }
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(EstiloDestaque.entries) { d ->
+                                    FilterChip(
+                                        selected = config.destaque == d,
+                                        onClick = { onConfigChange(config.copy(destaque = d)) },
+                                        label = { Text(d.rotulo) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (mostrarModal) {
+        ModalBottomSheet(onDismissRequest = { mostrarModal = false }) {
+            var aba by remember { mutableStateOf("video") }
+            var formato by remember { mutableStateOf(config.formatoVideoPadrao) }
+            var qualidade by remember { mutableStateOf(config.qualidadeVideoPadrao) }
+            var embedCover by remember { mutableStateOf(config.incorporarCapaPadrao) }
+            var embedMeta by remember { mutableStateOf(config.gravarMetadadosPadrao) }
+            var artista by remember { mutableStateOf(infoMidia?.autor.orEmpty()) }
+            var album by remember { mutableStateOf("") }
+            var selecionados by remember(infoMidia) {
+                mutableStateOf(infoMidia?.itensPlaylist?.map { it.indice }?.toSet() ?: emptySet())
             }
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Escolha o formato de saída", style = MaterialTheme.typography.titleLarge)
-
-                if (carregandoInfo) {
-                    Text("Buscando título e duração...", style = MaterialTheme.typography.bodySmall)
-                } else {
-                    Text(
-                        text = infoMidia?.titulo.orEmpty(),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyMedium
+                if (infoMidia?.thumbnailUrl != null) {
+                    AsyncImage(
+                        model = infoMidia?.thumbnailUrl,
+                        contentDescription = infoMidia?.titulo,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(160.dp)
+                            .clip(RoundedCornerShape(12.dp))
                     )
                 }
+                Text(
+                    if (carregandoInfo) "Buscando thumbnail e detalhes..." else infoMidia?.titulo.orEmpty(),
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = aba == "video",
-                            onClick = {
-                                aba = "video"
-                                formatoSelecionado = "MP4"
-                                qualidadeSelecionada = "720p"
-                            },
-                            label = { Text("Vídeo") }
-                        )
-                        FilterChip(
-                            selected = aba == "audio",
-                            onClick = {
-                                aba = "audio"
-                                formatoSelecionado = "MP3"
-                                qualidadeSelecionada = "128k"
-                            },
-                            label = { Text("Áudio") }
-                        )
+                // Seletor de itens de playlist
+                val itens = infoMidia?.itensPlaylist.orEmpty()
+                if (itens.isNotEmpty()) {
+                    Text("Playlist (${selecionados.size}/${itens.size} selecionados)", style = MaterialTheme.typography.labelLarge)
+                    LazyColumn(modifier = Modifier.heightIn(max = 150.dp)) {
+                        items(itens, key = { it.indice }) { entry ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = selecionados.contains(entry.indice),
+                                    onCheckedChange = { marcado ->
+                                        selecionados = if (marcado) selecionados + entry.indice else selecionados - entry.indice
+                                    }
+                                )
+                                Text(entry.titulo, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
-
-                    Text(
-                        text = tamanhoEstimadoTexto,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
 
-                val listaFormatos = if (aba == "video") formatosVideo else formatosAudio
+                val formatosVideo = listOf("Original", "MP4", "MKV", "WebM", "3GP")
+                val resolucoesMp4 = listOf("144p", "360p", "480p", "720p", "1080p", "Original")
+                val formatosAudio = listOf("MP3", "OPUS", "AAC")
+                val bitratesMp3 = listOf("32k", "64k", "96k", "128k", "192k", "320k")
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = aba == "video", onClick = {
+                        aba = "video"; formato = config.formatoVideoPadrao; qualidade = config.qualidadeVideoPadrao
+                    }, label = { Text("Vídeo") })
+                    FilterChip(selected = aba == "audio", onClick = {
+                        aba = "audio"; formato = config.formatoAudioPadrao; qualidade = config.bitrateAudioPadrao
+                    }, label = { Text("Áudio") })
+                }
+
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(listaFormatos) { fmt ->
+                    items(if (aba == "video") formatosVideo else formatosAudio) { fmt ->
                         FilterChip(
-                            selected = formatoSelecionado == fmt,
+                            selected = formato == fmt,
                             onClick = {
-                                formatoSelecionado = fmt
-                                if (fmt == "MP4") qualidadeSelecionada = "720p"
-                                if (fmt == "MP3") qualidadeSelecionada = "128k"
+                                formato = fmt
+                                if (fmt == "MP4") qualidade = config.qualidadeVideoPadrao
+                                if (fmt == "MP3") qualidade = config.bitrateAudioPadrao
                             },
                             label = { Text(fmt) }
                         )
                     }
                 }
 
-                if (aba == "video" && formatoSelecionado == "MP4") {
+                if (aba == "video" && formato == "MP4") {
                     Text("Resolução:", style = MaterialTheme.typography.labelLarge)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(resolucoesMp4) { res ->
-                            FilterChip(
-                                selected = qualidadeSelecionada == res,
-                                onClick = { qualidadeSelecionada = res },
-                                label = { Text(res) }
-                            )
+                            FilterChip(selected = qualidade == res, onClick = { qualidade = res }, label = { Text(res) })
                         }
                     }
                 }
 
-                if (aba == "audio" && formatoSelecionado == "MP3") {
+                if (aba == "audio" && formato == "MP3") {
                     Text("Taxa de bits (MP3):", style = MaterialTheme.typography.labelLarge)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(bitratesMp3) { br ->
-                            FilterChip(
-                                selected = qualidadeSelecionada == br,
-                                onClick = { qualidadeSelecionada = br },
-                                label = { Text(br) }
-                            )
+                            FilterChip(selected = qualidade == br, onClick = { qualidade = br }, label = { Text(br) })
                         }
                     }
                 }
 
-                val resumoBotao = if (aba == "video" && formatoSelecionado == "MP4") {
-                    "Confirmar e baixar (MP4 - $qualidadeSelecionada • $tamanhoEstimadoTexto)"
-                } else if (aba == "audio" && formatoSelecionado == "MP3") {
-                    "Confirmar e baixar (MP3 - $qualidadeSelecionada • $tamanhoEstimadoTexto)"
-                } else {
-                    "Confirmar e baixar ($formatoSelecionado • $tamanhoEstimadoTexto)"
+                if (aba == "audio") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Incorporar capa (thumbnail)")
+                        Switch(checked = embedCover, onCheckedChange = { embedCover = it })
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Gravar metadados (ID3)")
+                        Switch(checked = embedMeta, onCheckedChange = { embedMeta = it })
+                    }
+                    if (embedMeta) {
+                        OutlinedTextField(value = artista, onValueChange = { artista = it }, label = { Text("Artista") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = album, onValueChange = { album = it }, label = { Text("Álbum") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
                 }
 
                 Button(
                     onClick = {
-                        mostrarModalFormato = false
-                        iniciarDownload(OpcaoDownload(aba, formatoSelecionado, qualidadeSelecionada))
+                        mostrarModal = false
+                        iniciarDownload(
+                            OpcaoDownload(
+                                tipo = aba,
+                                formato = formato,
+                                qualidade = qualidade,
+                                incorporarCapa = embedCover,
+                                gravarMetadados = embedMeta,
+                                artistaPersonalizado = artista,
+                                albumPersonalizado = album,
+                                itensPlaylist = selecionados.sorted(),
+                                criarSubpastaPlaylist = config.subpastaPorPlaylist
+                            )
+                        )
                     },
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(resumoBotao, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Spacer(modifier = Modifier.height(16.dp))
+                ) { Text("Confirmar e baixar") }
+                Spacer(Modifier.height(12.dp))
             }
         }
     }
 }
 
-private fun exportarParaPublica(context: Context, pastaOrigem: File, tipo: String) {
-    val subDir = if (tipo == "audio") Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_DOWNLOADS
-    val resolver = context.contentResolver
-    pastaOrigem.listFiles()
-        ?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
-        ?.forEach { arq ->
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val collection = if (tipo == "audio") {
-                        MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                    } else {
-                        MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                    }
-                    val values = ContentValues().apply {
-                        put(MediaStore.MediaColumns.DISPLAY_NAME, arq.name)
-                        put(MediaStore.MediaColumns.RELATIVE_PATH, "$subDir/Eletrodown")
-                        if (tipo == "audio") put(MediaStore.Audio.Media.IS_MUSIC, 1)
-                    }
-                    val uri = resolver.insert(collection, values)
-                    if (uri != null) {
-                        resolver.openOutputStream(uri)?.use { out ->
-                            arq.inputStream().use { input -> input.copyTo(out) }
-                        }
-                    }
-                } else {
-                    val destino = File(Environment.getExternalStoragePublicDirectory(subDir), "Eletrodown").apply { mkdirs() }
-                    arq.copyTo(File(destino, arq.name), overwrite = true)
-                }
-            } catch (_: Exception) {
-                // Se o Android barrar a exportação, o arquivo continua salvo na pasta privada e no histórico
-            }
-        }
-}
+private fun InfoMidia.authorOrEmpty(): String = this.autor
 
-private fun estimarTamanhoTexto(
-    tipo: String,
-    formato: String,
-    qualidade: String,
-    duracaoSegundos: Long?
-): String {
-    val seg = duracaoSegundos ?: return "~?"
-    val kbpsTotal = if (tipo == "audio") {
-        when (formato) {
-            "MP3" -> qualidade.removeSuffix("k").toDoubleOrNull() ?: 128.0
-            "OPUS" -> 128.0
-            "AAC" -> 160.0
-            else -> 128.0
-        }
-    } else {
-        when (formato) {
-            "3GP" -> 160.0
-            "MP4" -> when (qualidade) {
-                "144p" -> 250.0
-                "360p" -> 700.0
-                "480p" -> 1200.0
-                "720p" -> 2500.0
-                "1080p" -> 5000.0
-                else -> 6500.0
-            }
-            "WebM" -> 2800.0
-            "MKV" -> 4200.0
-            "Original" -> 6500.0
-            else -> 2500.0
-        }
-    }
-
-    val bytes = (kbpsTotal * 1000.0 / 8.0) * seg
+private fun formatarTamanho(bytes: Long): String {
     val mb = bytes / (1024.0 * 1024.0)
-    return if (mb >= 1024.0) {
-        String.format(Locale.ROOT, "~%.2f GB", mb / 1024.0)
-    } else {
-        String.format(Locale.ROOT, "~%.0f MB", mb)
-    }
+    return if (mb >= 1024) String.format(Locale.ROOT, "%.2f GB", mb / 1024.0)
+    else String.format(Locale.ROOT, "%.1f MB", mb)
 }
 
-private fun listarHistorico(context: Context): List<ItemHistorico> {
-    val pastaVideoPublica = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Eletrodown")
-    val pastaAudioPublica = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "Eletrodown")
-    val pastaVideoPrivada = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Eletrodown")
-    val pastaAudioPrivada = File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "Eletrodown")
-
-    val todos = listOf(pastaVideoPublica, pastaAudioPublica, pastaVideoPrivada, pastaAudioPrivada)
-        .flatMap { it.listFiles().orEmpty().toList() }
+private fun listarHistorico(context: Context, prefs: EletrodownPreferences): List<RegistroHistorico> {
+    val pastas = listOf(
+        File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Eletrodown"),
+        File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "Eletrodown"),
+        File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Eletrodown"),
+        File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "Eletrodown")
+    )
+    return pastas
+        .flatMap { it.walkTopDown().toList() }
         .filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
-
-    return todos.sortedByDescending { it.lastModified() }.map { ItemHistorico(it) }
+        .sortedByDescending { it.lastModified() }
+        .map { arq ->
+            val ext = arq.extension.uppercase(Locale.ROOT)
+            val isAudio = ext in setOf("MP3", "OPUS", "M4A", "AAC")
+            val (thumb, autor) = prefs.lerMetaArquivo(arq.name)
+            RegistroHistorico(
+                caminho = arq.absolutePath,
+                nome = arq.name,
+                tipo = if (isAudio) "audio" else "video",
+                formato = ext.ifBlank { "ARQ" },
+                tamanhoBytes = arq.length(),
+                modificadoEm = arq.lastModified(),
+                thumbnailUrl = thumb,
+                autor = autor,
+                pasta = arq.parentFile?.name.orEmpty()
+            )
+        }
 }
 
 private fun abrirArquivo(context: Context, arquivo: File) {
-    try {
+    runCatching {
         val uri: Uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", arquivo)
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "*/*")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, "Abrir com"))
-    } catch (_: Exception) {
-        Toast.makeText(context, "Configura o FileProvider no Manifest pra abrir.", Toast.LENGTH_SHORT).show()
+    }.onFailure {
+        Toast.makeText(context, "Não foi possível abrir o arquivo.", Toast.LENGTH_SHORT).show()
     }
 }
 
 private fun compartilharArquivo(context: Context, arquivo: File) {
-    try {
+    runCatching {
         val uri: Uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", arquivo)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "*/*"
@@ -615,7 +666,7 @@ private fun compartilharArquivo(context: Context, arquivo: File) {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, "Compartilhar"))
-    } catch (_: Exception) {
-        Toast.makeText(context, "Configura o FileProvider no Manifest pra compartilhar.", Toast.LENGTH_SHORT).show()
+    }.onFailure {
+        Toast.makeText(context, "Não foi possível compartilhar.", Toast.LENGTH_SHORT).show()
     }
 }

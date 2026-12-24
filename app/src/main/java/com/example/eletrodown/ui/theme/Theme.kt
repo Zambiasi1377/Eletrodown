@@ -1,6 +1,5 @@
 package com.example.eletrodown.ui.theme
 
-import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -11,43 +10,78 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 
-private val DarkColorScheme = darkColorScheme(
-    primary = Purple80,
-    secondary = PurpleGrey80,
-    tertiary = Pink80
-)
+enum class TemaApp(val codigo: String, val rotulo: String) {
+    SISTEMA("sistema", "Sistema"),
+    ESCURO("escuro", "Escuro"),
+    CLARO("claro", "Claro")
+}
 
-private val LightColorScheme = lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40
-
-    /* Other default colors to override
-    background = Color(0xFFFFFBFE),
-    surface = Color(0xFFFFFBFE),
-    onPrimary = Color.White,
-    onSecondary = Color.White,
-    onTertiary = Color.White,
-    onBackground = Color(0xFF1C1B1F),
-    onSurface = Color(0xFF1C1B1F),
-    */
-)
+enum class EstiloDestaque(val codigo: String, val rotulo: String) {
+    ELETRICO("eletrico", "Elétrico"),
+    AMBAR("ambar", "Âmbar"),
+    ESMERALDA("esmeralda", "Esmeralda"),
+    DINAMICO("dinamico", "Dinâmico")
+}
 
 @Composable
 fun EletrodownTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color is available on Android 12+
-    dynamicColor: Boolean = true,
+    tema: TemaApp = TemaApp.ESCURO,
+    destaque: EstiloDestaque = EstiloDestaque.ELETRICO,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
+    val escuro = when (tema) {
+        TemaApp.SISTEMA -> isSystemInDarkTheme()
+        TemaApp.ESCURO -> true
+        TemaApp.CLARO -> false
+    }
 
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
+    val colorScheme = when {
+        destaque == EstiloDestaque.DINAMICO && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+            val context = LocalContext.current
+            if (escuro) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        }
+        escuro -> {
+            val (primary, onPrimary) = when (destaque) {
+                EstiloDestaque.AMBAR -> AmberDark to AmberDarkOn
+                EstiloDestaque.ESMERALDA -> EmeraldDark to EmeraldDarkOn
+                else -> ElectricDark to ElectricDarkOn
+            }
+            darkColorScheme(
+                primary = primary,
+                onPrimary = onPrimary,
+                primaryContainer = primary.copy(alpha = 0.16f),
+                onPrimaryContainer = primary,
+                background = DarkCanvas,
+                onBackground = DarkInk,
+                surface = DarkSurface,
+                onSurface = DarkInk,
+                surfaceVariant = DarkSurfaceElevated,
+                onSurfaceVariant = DarkInkMuted,
+                outline = DarkOutline,
+                error = DangerDark
+            )
+        }
+        else -> {
+            val (primary, onPrimary) = when (destaque) {
+                EstiloDestaque.AMBAR -> AmberLight to AmberLightOn
+                EstiloDestaque.ESMERALDA -> EmeraldLight to EmeraldLightOn
+                else -> ElectricLight to ElectricLightOn
+            }
+            lightColorScheme(
+                primary = primary,
+                onPrimary = onPrimary,
+                primaryContainer = primary.copy(alpha = 0.12f),
+                onPrimaryContainer = primary,
+                background = LightCanvas,
+                onBackground = LightInk,
+                surface = LightSurface,
+                onSurface = LightInk,
+                surfaceVariant = LightSurfaceElevated,
+                onSurfaceVariant = LightInkMuted,
+                outline = LightOutline,
+                error = DangerLight
+            )
+        }
     }
 
     MaterialTheme(
