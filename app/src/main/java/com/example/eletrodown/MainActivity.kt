@@ -123,7 +123,8 @@ fun EletrodownScaffold(
             return
         }
         val tipoDir = if (opcao.tipo == "audio") Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_DOWNLOADS
-        val pastaPrivada = File(context.getExternalFilesDir(tipoDir), "Eletrodown").apply { mkdirs() }
+        // Pasta temporária exclusiva deste download: nada antigo é copiado de novo
+        val pastaTemp = File(context.getExternalFilesDir(tipoDir), "temp/eletro_${System.currentTimeMillis()}").apply { mkdirs() }
         val pastaPublica = if (opcao.tipo == "audio") config.pastaAudio else config.pastaVideo
         val idProc = "eletro_${System.currentTimeMillis()}"
         processoId = idProc
@@ -136,7 +137,7 @@ fun EletrodownScaffold(
             try {
                 val request = EletrodownEngine.montarRequest(
                     url = linkLimpo,
-                    pastaDestino = pastaPrivada,
+                    pastaDestino = pastaTemp,
                     opcao = opcao,
                     nomePlaylist = if (infoMidia?.isPlaylist == true) infoMidia?.titulo else null
                 )
@@ -148,23 +149,24 @@ fun EletrodownScaffold(
                         } else line.take(64)
                     }
                 }
-                val arquivos = EletrodownEngine.exportarParaPastaPublica(
-                    context, pastaPrivada, pastaPublica, opcao.tipo == "audio"
+                val resultado = EletrodownEngine.exportarParaPastaPublica(
+                    context, pastaTemp, pastaPublica, opcao.tipo == "audio"
                 )
-                arquivos.forEach { arq ->
+                resultado.salvos.forEach { arq ->
                     prefs.salvarMetaArquivo(arq.name, infoMidia?.thumbnailUrl, infoMidia?.authorOrEmpty().orEmpty())
                 }
                 withContext(Dispatchers.Main) {
-                    status = "Salvo em $pastaPublica"
+                    status = when {
+                        resultado.falhas > 0 -> "${resultado.falhas} arquivo(s) não foram para a pasta pública. Veja no histórico."
+                        resultado.salvos.isEmpty() -> "Nenhum arquivo foi gerado."
+                        else -> "Salvo em ${resultado.pastas.joinToString()}"
+                    }
                     progresso = 1f
                     baixando = false
                     processoId = null
                     historico = listarHistorico(context, prefs)
                 }
             } catch (e: Exception) {
-                pastaPrivada.walkTopDown()
-                    .filter { it.name.endsWith(".part") || it.name.endsWith(".ytdl") }
-                    .forEach { it.delete() }
                 withContext(Dispatchers.Main) {
                     baixando = false
                     processoId = null
@@ -176,6 +178,8 @@ fun EletrodownScaffold(
                         erroLog = e.stackTraceToString()
                     }
                 }
+            } finally {
+                pastaTemp.deleteRecursively()
             }
         }
     }
@@ -343,7 +347,7 @@ fun EletrodownScaffold(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(item.nome, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
                                         Text(
-                                            "${item.formato} · ${formatarTamanho(item.tamanhoBytes)}",
+                                            "${item.formato} · ${formatarTamanho(item.tamanhoBytes)}\n${item.pasta}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -582,6 +586,15 @@ fun EletrodownScaffold(
                     }
                 }
 
+                infoMidia?.let { info ->
+                    val bytes = EletrodownEngine.estimarTamanho(info, aba, formato, qualidade, selecionados)
+                    Text(
+                        if (bytes != null) "Tamanho estimado: ~${formatarTamanho(bytes)}"
+                        else "Tamanho estimado: indisponível",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+
                 Button(
                     onClick = {
                         mostrarModal = false
@@ -622,9 +635,13 @@ private fun listarHistorico(context: Context, prefs: EletrodownPreferences): Lis
         File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Eletrodown"),
         File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "Eletrodown")
     )
-    return pastas
+    val config = prefs.carregar()
+    val raiz = Environment.getExternalStorageDirectory()
+    val escolhidas = listOf(File(raiz, config.pastaVideo), File(raiz, config.pastaAudio))
+    return (escolhidas + pastas)
         .flatMap { it.walkTopDown().toList() }
         .filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
+        .distinctBy { it.name to it.length() }
         .sortedByDescending { it.lastModified() }
         .map { arq ->
             val ext = arq.extension.uppercase(Locale.ROOT)
@@ -639,7 +656,7 @@ private fun listarHistorico(context: Context, prefs: EletrodownPreferences): Lis
                 modificadoEm = arq.lastModified(),
                 thumbnailUrl = thumb,
                 autor = autor,
-                pasta = arq.parentFile?.name.orEmpty()
+                pasta = arq.parentFile?.absolutePath.orEmpty().removePrefix("${raiz.absolutePath}/")
             )
         }
 }

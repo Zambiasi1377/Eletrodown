@@ -25,13 +25,28 @@ data class ItemPlaylist(
     val selecionado: Boolean = true
 )
 
+data class FormatoInfo(
+    val ext: String,
+    val altura: Int,
+    val temVideo: Boolean,
+    val temAudio: Boolean,
+    val bytes: Long
+)
+
+data class ResultadoExportacao(
+    val salvos: List<File>,
+    val pastas: Set<String>,
+    val falhas: Int
+)
+
 data class InfoMidia(
     val titulo: String,
     val autor: String = "",
     val duracaoSegundos: Long? = null,
     val thumbnailUrl: String? = null,
     val isPlaylist: Boolean = false,
-    val itensPlaylist: List<ItemPlaylist> = emptyList()
+    val itensPlaylist: List<ItemPlaylist> = emptyList(),
+    val formatos: List<FormatoInfo> = emptyList()
 )
 
 data class RegistroHistorico(

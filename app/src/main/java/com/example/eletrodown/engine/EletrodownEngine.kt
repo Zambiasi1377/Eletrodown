@@ -5,7 +5,9 @@ import android.content.Context
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import com.example.eletrodown.data.FormatoInfo
 import com.example.eletrodown.data.InfoMidia
+import com.example.eletrodown.data.ResultadoExportacao
 import com.example.eletrodown.data.ItemPlaylist
 import com.example.eletrodown.data.OpcaoDownload
 import com.yausername.youtubedl_android.YoutubeDL
@@ -73,8 +75,54 @@ object EletrodownEngine {
             autor = json.optString("uploader", ""),
             duracaoSegundos = duracao,
             thumbnailUrl = json.optString("thumbnail").ifBlank { null },
-            isPlaylist = false
+            isPlaylist = false,
+            formatos = lerFormatos(json, duracao)
         )
+    }
+
+    private fun lerFormatos(json: JSONObject, duracao: Long?): List<FormatoInfo> {
+        val array = json.optJSONArray("formats") ?: return emptyList()
+        return (0 until array.length()).mapNotNull { i ->
+            val f = array.optJSONObject(i) ?: return@mapNotNull null
+            var bytes = f.optLong("filesize", 0L)
+            if (bytes <= 0L) bytes = f.optLong("filesize_approx", 0L)
+            // Sem tamanho informado: estima pela taxa de bits (kbit/s) e duração
+            if (bytes <= 0L) bytes = (f.optDouble("tbr", 0.0) * 125 * (duracao ?: 0L)).toLong()
+            val temVideo = f.optString("vcodec") != "none"
+            val temAudio = f.optString("acodec") != "none"
+            if (bytes <= 0L || (!temVideo && !temAudio)) null
+            else FormatoInfo(f.optString("ext"), f.optInt("height", 0), temVideo, temAudio, bytes)
+        }
+    }
+
+    /** Tamanho aproximado em bytes, ou null quando não dá para estimar. */
+    fun estimarTamanho(info: InfoMidia, tipo: String, formato: String, qualidade: String, selecionados: Set<Int>): Long? {
+        val duracao = if (info.isPlaylist) {
+            val itens = info.itensPlaylist.filter { it.indice in selecionados }
+            if (itens.isEmpty() || itens.any { it.duracaoSegundos == null }) null
+            else itens.sumOf { it.duracaoSegundos ?: 0L }
+        } else info.duracaoSegundos
+
+        if (tipo == "audio") {
+            if (formato == "MP3") {
+                val kbps = qualidade.removeSuffix("k").toLongOrNull() ?: return null
+                return duracao?.let { it * kbps * 125 }
+            }
+            return info.formatos.filter { it.temAudio && !it.temVideo }.maxOfOrNull { it.bytes }
+        }
+        if (formato == "3GP") return duracao?.let { it * 160 * 125 }
+
+        val limite = if (formato == "MP4") qualidade.removeSuffix("p").toIntOrNull() ?: Int.MAX_VALUE else Int.MAX_VALUE
+        val extVideo = when (formato) { "MP4" -> "mp4"; "WebM" -> "webm"; else -> null }
+        val extAudio = when (formato) { "MP4" -> "m4a"; "WebM" -> "webm"; else -> null }
+        val video = info.formatos
+            .filter { it.temVideo && it.altura <= limite && (extVideo == null || it.ext == extVideo) }
+            .maxWithOrNull(compareBy<FormatoInfo> { it.altura }.thenBy { it.bytes }) ?: return null
+        if (video.temAudio) return video.bytes
+        val audio = info.formatos
+            .filter { it.temAudio && !it.temVideo && (extAudio == null || it.ext == extAudio) }
+            .maxOfOrNull { it.bytes } ?: 0L
+        return video.bytes + audio
     }
 
     fun montarRequest(
@@ -192,42 +240,61 @@ object EletrodownEngine {
     fun exportarParaPastaPublica(
         context: Context,
         pastaOrigem: File,
-        pastaRelativa: String,
+        pastaEscolhida: String,
         isAudio: Boolean
-    ): List<File> {
+    ): ResultadoExportacao {
         val resolver = context.contentResolver
-        val exportados = mutableListOf<File>()
+        val salvos = mutableListOf<File>()
+        val pastas = mutableSetOf<String>()
+        var falhas = 0
+        val midias = setOf("mp3", "opus", "m4a", "aac", "ogg", "mp4", "mkv", "webm", "3gp", "mov", "flv")
+
+        // O Android só aceita certas pastas principais para cada tipo de arquivo
+        val aceitas = if (isAudio) listOf("Music", "Download", "Podcasts") else listOf("Download", "Movies", "DCIM")
+        val limpa = pastaEscolhida.trim().trim('/')
+        val pastaBase = if (limpa.substringBefore('/') in aceitas) limpa
+            else if (isAudio) "Music/Eletrodown" else "Download/Eletrodown"
+
         pastaOrigem.walkTopDown()
-            .filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
+            .filter { it.isFile && it.extension.lowercase(Locale.ROOT) in midias }
             .forEach { arq ->
+                // Mantém a subpasta da playlist
+                val sub = arq.parentFile?.relativeTo(pastaOrigem)?.path.orEmpty()
+                val destino = if (sub.isEmpty()) pastaBase else "$pastaBase/$sub"
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        val collection = if (isAudio) {
-                            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                        } else {
-                            MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                        val volume = MediaStore.VOLUME_EXTERNAL_PRIMARY
+                        val collection = when {
+                            destino.startsWith("Download") -> MediaStore.Downloads.getContentUri(volume)
+                            isAudio -> MediaStore.Audio.Media.getContentUri(volume)
+                            else -> MediaStore.Video.Media.getContentUri(volume)
                         }
                         val values = ContentValues().apply {
                             put(MediaStore.MediaColumns.DISPLAY_NAME, arq.name)
-                            put(MediaStore.MediaColumns.RELATIVE_PATH, pastaRelativa)
-                            if (isAudio) put(MediaStore.Audio.Media.IS_MUSIC, 1)
+                            put(MediaStore.MediaColumns.RELATIVE_PATH, destino)
                         }
-                        val uri = resolver.insert(collection, values)
-                        if (uri != null) {
-                            resolver.openOutputStream(uri)?.use { out ->
-                                arq.inputStream().use { input -> input.copyTo(out) }
-                            }
+                        val uri = resolver.insert(collection, values) ?: error("Não foi possível criar o arquivo")
+                        try {
+                            val saida = resolver.openOutputStream(uri) ?: error("Não foi possível gravar o arquivo")
+                            saida.use { out -> arq.inputStream().use { it.copyTo(out) } }
+                        } catch (e: Exception) {
+                            resolver.delete(uri, null, null)
+                            throw e
                         }
                     } else {
-                        val base = Environment.getExternalStorageDirectory()
-                        val destinoDir = File(base, pastaRelativa).apply { mkdirs() }
-                        arq.copyTo(File(destinoDir, arq.name), overwrite = true)
+                        val dir = File(Environment.getExternalStorageDirectory(), destino).apply { mkdirs() }
+                        arq.copyTo(File(dir, arq.name), overwrite = true)
                     }
-                    exportados.add(arq)
+                    salvos.add(arq)
+                    pastas.add(destino)
                 } catch (_: Exception) {
-                    // Mantém arquivo na pasta privada caso haja restrição
+                    // Guarda o arquivo na pasta do app para não perder o download
+                    val tipoDir = if (isAudio) Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_DOWNLOADS
+                    val reserva = File(context.getExternalFilesDir(tipoDir), "Eletrodown").apply { mkdirs() }
+                    arq.copyTo(File(reserva, arq.name), overwrite = true)
+                    falhas++
                 }
             }
-        return exportados
+        return ResultadoExportacao(salvos, pastas, falhas)
     }
 }
