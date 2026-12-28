@@ -13,12 +13,25 @@ android {
         applicationId = "com.example.eletrodown"
         minSdk = 24
         targetSdk = 37
-        versionCode = 2
+        // Cresce a cada compilação no GitHub
+        versionCode = 2 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0)
         versionName = "2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("x86", "x86_64", "armeabi-v7a", "arm64-v8a")
+        }
+    }
+
+    // Assinatura fixa: a chave vem dos segredos do GitHub, nunca do repositório
+    signingConfigs {
+        getByName("debug") {
+            System.getenv("KEYSTORE_FILE")?.let { caminho ->
+                storeFile = file(caminho)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = "eletrodown"
+                keyPassword = System.getenv("KEYSTORE_PASSWORD")
+            }
         }
     }
 
