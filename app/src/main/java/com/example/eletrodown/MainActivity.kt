@@ -31,6 +31,7 @@ import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import com.example.eletrodown.data.*
 import com.example.eletrodown.engine.EletrodownEngine
+import com.example.eletrodown.ui.PainelAtualizacoes
 import com.example.eletrodown.ui.PainelDetalhes
 import com.example.eletrodown.ui.registrar
 import com.example.eletrodown.ui.theme.EletrodownTheme
@@ -378,6 +379,7 @@ fun EletrodownScaffold(
 
                 2 -> {
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        item { PainelAtualizacoes() }
                         item {
                             Text("Motor yt-dlp", style = MaterialTheme.typography.titleMedium)
                             Text(

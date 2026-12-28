@@ -1,0 +1,5 @@
+- Botão "Procurar atualizações" na aba Ajustes
+- Número da versão visível no app
+- Detalhes do download na tela
+- Correção dos arquivos duplicados
+- Pasta onde o arquivo foi salvo e tamanho estimado

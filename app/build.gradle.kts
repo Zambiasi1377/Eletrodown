@@ -15,7 +15,7 @@ android {
         targetSdk = 37
         // Cresce a cada compilação no GitHub
         versionCode = 2 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0)
-        versionName = "2.0"
+        versionName = "2.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {

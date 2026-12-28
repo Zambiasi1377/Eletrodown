@@ -1,8 +1,13 @@
 name: Gerar APK
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: [main, melhorias]
+  workflow_dispatch:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v5
@@ -21,3 +26,9 @@ jobs:
         with:
           name: eletrodown-apk
           path: app/build/outputs/apk/debug/*.apk
+      - name: Publicar a versão
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk eletrodown.apk
+          gh release create "v2.$GITHUB_RUN_NUMBER" eletrodown.apk --title "Versão 2.$GITHUB_RUN_NUMBER" --notes-file NOVIDADES.md --target "$GITHUB_SHA" --latest
+        env:
+          GH_TOKEN: ${{ github.token }}
