@@ -31,6 +31,8 @@ import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import com.example.eletrodown.data.*
 import com.example.eletrodown.engine.EletrodownEngine
+import com.example.eletrodown.ui.PainelDetalhes
+import com.example.eletrodown.ui.registrar
 import com.example.eletrodown.ui.theme.EletrodownTheme
 import com.example.eletrodown.ui.theme.EstiloDestaque
 import com.example.eletrodown.ui.theme.TemaApp
@@ -102,6 +104,7 @@ fun EletrodownScaffold(
     var status by remember { mutableStateOf("Pronto para baixar.") }
     var processoId by remember { mutableStateOf<String?>(null) }
     var erroLog by remember { mutableStateOf<String?>(null) }
+    val detalhes = remember { mutableStateListOf<String>() }
     var mostrarModal by remember { mutableStateOf(false) }
     var carregandoInfo by remember { mutableStateOf(false) }
     var infoMidia by remember { mutableStateOf<InfoMidia?>(null) }
@@ -132,6 +135,8 @@ fun EletrodownScaffold(
         erroLog = null
         progresso = 0f
         status = "Preparando ${opcao.formato}..."
+        detalhes.clear()
+        detalhes.registrar("Preparando ${opcao.formato}...")
 
         scope.launch(Dispatchers.IO) {
             try {
@@ -143,6 +148,7 @@ fun EletrodownScaffold(
                 )
                 YoutubeDL.getInstance().execute(request, idProc) { progress, eta, line ->
                     scope.launch(Dispatchers.Main) {
+                        detalhes.registrar(line)
                         progresso = (progress / 100f).coerceIn(0f, 1f)
                         status = if (eta > 0) {
                             "Baixando... ${progress.toInt()}% (faltam ${eta}s)"
@@ -161,6 +167,7 @@ fun EletrodownScaffold(
                         resultado.salvos.isEmpty() -> "Nenhum arquivo foi gerado."
                         else -> "Salvo em ${resultado.pastas.joinToString()}"
                     }
+                    detalhes.registrar(status)
                     progresso = 1f
                     baixando = false
                     processoId = null
@@ -176,7 +183,9 @@ fun EletrodownScaffold(
                     } else {
                         status = "Falha no download."
                         erroLog = e.stackTraceToString()
+                        msg.lines().forEach { detalhes.registrar(it) }
                     }
+                    detalhes.registrar(status)
                 }
             } finally {
                 pastaTemp.deleteRecursively()
@@ -289,6 +298,8 @@ fun EletrodownScaffold(
                     } else {
                         Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+
+                    PainelDetalhes(detalhes)
 
                     erroLog?.let { log ->
                         OutlinedButton(onClick = {
