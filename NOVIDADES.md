@@ -1,3 +1,3 @@
-- Área Música com músicas, álbuns e artistas
-- Reprodutor de vídeo e música dentro do app
-- Correção de artista e álbum com espaços no nome
+- Botão "Buscar info" com artista, álbum e capa
+- Busca oferecida depois de cada download em MP3
+- Arquivo renomeado para "Artista - Título"

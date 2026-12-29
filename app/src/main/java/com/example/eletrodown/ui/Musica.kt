@@ -47,7 +47,8 @@ fun AreaMusica(
     itens: List<RegistroHistorico>,
     modifier: Modifier,
     tocar: (List<String>, Int) -> Unit,
-    enviar: (RegistroHistorico) -> Unit
+    enviar: (RegistroHistorico) -> Unit,
+    buscarInfo: (RegistroHistorico) -> Unit
 ) {
     var aba by remember { mutableIntStateOf(0) }
     var grupo by remember { mutableStateOf<String?>(null) }
@@ -84,7 +85,10 @@ fun AreaMusica(
                     Linha(
                         faixa, faixa.titulo, faixa.artista,
                         aoTocar = { tocar(lista.map { it.item.caminho }, lista.indexOf(faixa)) },
-                        aoEnviar = { enviar(faixa.item) }
+                        aoEnviar = { enviar(faixa.item) },
+                        aoBuscar = if (faixa.item.arquivo.extension.equals("mp3", true)) {
+                            { buscarInfo(faixa.item) }
+                        } else null
                     )
                 }
             }
@@ -98,7 +102,8 @@ private fun Linha(
     titulo: String,
     subtitulo: String,
     aoTocar: () -> Unit,
-    aoEnviar: (() -> Unit)? = null
+    aoEnviar: (() -> Unit)? = null,
+    aoBuscar: (() -> Unit)? = null
 ) {
     Card(onClick = aoTocar, modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -115,7 +120,10 @@ private fun Linha(
                 Text(titulo, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
                 Text(subtitulo, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
             }
-            aoEnviar?.let { TextButton(onClick = it) { Text("Enviar") } }
+            Column(horizontalAlignment = Alignment.End) {
+                aoBuscar?.let { TextButton(onClick = it) { Text("Buscar info") } }
+                aoEnviar?.let { TextButton(onClick = it) { Text("Enviar") } }
+            }
         }
     }
 }

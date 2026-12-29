@@ -78,6 +78,9 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-ui:1.11.1")
 
+    // Gravação das informações e da capa no MP3
+    implementation("com.mpatric:mp3agic:0.9.1")
+
     // Motor yt-dlp + FFmpeg para Android
     implementation("io.github.junkfood02.youtubedl-android:library:0.17.2")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.17.2")

@@ -30,8 +30,12 @@ private fun extrairImagem(arquivo: File): Bitmap? = runCatching {
 
 @Composable
 fun Miniatura(url: String?, arquivo: File, modifier: Modifier) {
-    val imagem by produceState<Any?>(initialValue = url?.ifBlank { null }, url, arquivo.absolutePath) {
-        value = url?.ifBlank { null } ?: withContext(Dispatchers.IO) { extrairImagem(arquivo) }
+    // No MP3 a capa gravada no arquivo vale mais que a miniatura do YouTube
+    val mp3 = arquivo.extension.equals("mp3", true)
+    val imagem by produceState<Any?>(initialValue = null, url, arquivo.absolutePath, arquivo.lastModified()) {
+        val web = url?.ifBlank { null }
+        value = if (mp3) withContext(Dispatchers.IO) { extrairImagem(arquivo) } ?: web
+        else web ?: withContext(Dispatchers.IO) { extrairImagem(arquivo) }
     }
     Box(modifier) {
         imagem?.let {

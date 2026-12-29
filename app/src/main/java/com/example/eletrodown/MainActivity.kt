@@ -33,6 +33,7 @@ import com.example.eletrodown.data.*
 import com.example.eletrodown.engine.EletrodownEngine
 import com.example.eletrodown.ui.PainelAtualizacoes
 import com.example.eletrodown.ui.AreaMusica
+import com.example.eletrodown.ui.BuscarInfoDialog
 import com.example.eletrodown.ui.Miniatura
 import com.example.eletrodown.ui.PainelDetalhes
 import com.example.eletrodown.ui.PermissaoHistorico
@@ -114,6 +115,9 @@ fun EletrodownScaffold(
     var infoMidia by remember { mutableStateOf<InfoMidia?>(null) }
     var historico by remember { mutableStateOf(listarHistorico(context, prefs)) }
 
+    // Músicas esperando a busca de informações
+    val paraBuscar = remember { mutableStateListOf<File>() }
+
     // Filtros do histórico
     var buscaHistorico by remember { mutableStateOf("") }
     var filtroTipo by remember { mutableStateOf("todos") } // todos, video, audio
@@ -121,6 +125,19 @@ fun EletrodownScaffold(
 
     LaunchedEffect(linkInicial) {
         if (linkInicial.isNotBlank()) url = linkInicial
+    }
+
+    paraBuscar.firstOrNull()?.let { arquivo ->
+        key(arquivo.absolutePath) {
+            BuscarInfoDialog(
+                arquivo = arquivo,
+                aoFechar = { paraBuscar.remove(arquivo) },
+                aoSalvar = {
+                    paraBuscar.remove(arquivo)
+                    historico = listarHistorico(context, prefs)
+                }
+            )
+        }
     }
 
     fun iniciarDownload(opcao: OpcaoDownload) {
@@ -143,6 +160,7 @@ fun EletrodownScaffold(
         detalhes.registrar("Preparando ${opcao.formato}...")
 
         scope.launch(Dispatchers.IO) {
+            val antes = listarHistorico(context, prefs).map { it.caminho }.toSet()
             try {
                 val request = EletrodownEngine.montarRequest(
                     url = linkLimpo,
@@ -176,6 +194,10 @@ fun EletrodownScaffold(
                     baixando = false
                     processoId = null
                     historico = listarHistorico(context, prefs)
+                    paraBuscar.addAll(
+                        historico.filter { it.caminho !in antes && it.arquivo.extension.equals("mp3", true) }
+                            .map { it.arquivo }
+                    )
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
@@ -346,7 +368,8 @@ fun EletrodownScaffold(
                             itens = filtrados,
                             modifier = Modifier.weight(1f),
                             tocar = { caminhos, indice -> PlayerActivity.abrir(context, caminhos, indice, true) },
-                            enviar = { compartilharArquivo(context, it.arquivo) }
+                            enviar = { compartilharArquivo(context, it.arquivo) },
+                            buscarInfo = { paraBuscar.add(it.arquivo) }
                         )
                     } else {
                     LazyColumn(
