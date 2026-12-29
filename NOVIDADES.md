@@ -1,1 +1,3 @@
-- O histórico mostra arquivos baixados antes de reinstalar o app
+- Pede autorização ao abrir o histórico
+- Procura músicas e vídeos em Música, Download e Filmes
+- App menor para baixar e atualizar

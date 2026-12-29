@@ -654,14 +654,19 @@ private fun listarHistorico(context: Context, prefs: EletrodownPreferences): Lis
     val config = prefs.carregar()
     val raiz = Environment.getExternalStorageDirectory()
     val escolhidas = listOf(File(raiz, config.pastaVideo), File(raiz, config.pastaAudio))
-    return (escolhidas + pastas)
+    // Também procura mídias nas outras subpastas de Música, Download e Filmes
+    val gerais = listOf(
+        Environment.DIRECTORY_MUSIC, Environment.DIRECTORY_DOWNLOADS, Environment.DIRECTORY_MOVIES
+    ).map { Environment.getExternalStoragePublicDirectory(it) }
+    val midias = setOf("mp3", "opus", "m4a", "aac", "ogg", "mp4", "mkv", "webm", "3gp", "mov", "flv")
+    return (escolhidas + pastas + gerais)
         .flatMap { it.walkTopDown().toList() }
-        .filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
+        .filter { it.isFile && it.extension.lowercase(Locale.ROOT) in midias }
         .distinctBy { it.name to it.length() }
         .sortedByDescending { it.lastModified() }
         .map { arq ->
             val ext = arq.extension.uppercase(Locale.ROOT)
-            val isAudio = ext in setOf("MP3", "OPUS", "M4A", "AAC")
+            val isAudio = ext in setOf("MP3", "OPUS", "M4A", "AAC", "OGG")
             val (thumb, autor) = prefs.lerMetaArquivo(arq.name)
             RegistroHistorico(
                 caminho = arq.absolutePath,

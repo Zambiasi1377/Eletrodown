@@ -36,8 +36,10 @@ fun PermissaoHistorico(aoConceder: () -> Unit) {
         aoConceder()
     }
 
-    // Atualiza a lista ao abrir o histórico
-    LaunchedEffect(Unit) { aoConceder() }
+    // Ao abrir o histórico, pede a autorização ou só atualiza a lista
+    LaunchedEffect(Unit) {
+        if (concedida) aoConceder() else pedido.launch(permissoes)
+    }
 
     if (!concedida) {
         OutlinedButton(onClick = { pedido.launch(permissoes) }, modifier = Modifier.fillMaxWidth()) {
