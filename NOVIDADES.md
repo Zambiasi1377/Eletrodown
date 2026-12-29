@@ -1,2 +1,1 @@
-- Mostra o tamanho do download ao procurar atualizações
-- Procura de atualizações sem o erro 403
+- O histórico mostra arquivos baixados antes de reinstalar o app

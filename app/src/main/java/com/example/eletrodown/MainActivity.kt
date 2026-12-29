@@ -33,6 +33,7 @@ import com.example.eletrodown.data.*
 import com.example.eletrodown.engine.EletrodownEngine
 import com.example.eletrodown.ui.PainelAtualizacoes
 import com.example.eletrodown.ui.PainelDetalhes
+import com.example.eletrodown.ui.PermissaoHistorico
 import com.example.eletrodown.ui.registrar
 import com.example.eletrodown.ui.theme.EletrodownTheme
 import com.example.eletrodown.ui.theme.EstiloDestaque
@@ -330,6 +331,7 @@ fun EletrodownScaffold(
                             )
                         }
                     }
+                    PermissaoHistorico { historico = listarHistorico(context, prefs) }
                     val filtrados = historico.filter { item ->
                         val bateTipo = filtroTipo == "todos" || item.tipo == filtroTipo
                         val bateBusca = buscaHistorico.isBlank() ||
@@ -368,6 +370,7 @@ fun EletrodownScaffold(
                                             TextButton(onClick = { compartilharArquivo(context, item.arquivo) }) { Text("Enviar") }
                                             TextButton(onClick = {
                                                 if (item.arquivo.delete()) historico = listarHistorico(context, prefs)
+                                                else Toast.makeText(context, "O Android não deixou apagar. Apaga pelo app de arquivos.", Toast.LENGTH_LONG).show()
                                             }) { Text("Apagar", color = MaterialTheme.colorScheme.error) }
                                         }
                                     }
