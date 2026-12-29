@@ -32,6 +32,7 @@ import coil.compose.AsyncImage
 import com.example.eletrodown.data.*
 import com.example.eletrodown.engine.EletrodownEngine
 import com.example.eletrodown.ui.PainelAtualizacoes
+import com.example.eletrodown.ui.Miniatura
 import com.example.eletrodown.ui.PainelDetalhes
 import com.example.eletrodown.ui.PermissaoHistorico
 import com.example.eletrodown.ui.registrar
@@ -350,10 +351,9 @@ fun EletrodownScaffold(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    AsyncImage(
-                                        model = item.thumbnailUrl,
-                                        contentDescription = item.nome,
-                                        contentScale = ContentScale.Crop,
+                                    Miniatura(
+                                        url = item.thumbnailUrl,
+                                        arquivo = item.arquivo,
                                         modifier = Modifier
                                             .size(width = 84.dp, height = 52.dp)
                                             .clip(RoundedCornerShape(8.dp))
@@ -653,13 +653,12 @@ private fun listarHistorico(context: Context, prefs: EletrodownPreferences): Lis
     )
     val config = prefs.carregar()
     val raiz = Environment.getExternalStorageDirectory()
-    val escolhidas = listOf(File(raiz, config.pastaVideo), File(raiz, config.pastaAudio))
-    // Também procura mídias nas outras subpastas de Música, Download e Filmes
-    val gerais = listOf(
-        Environment.DIRECTORY_MUSIC, Environment.DIRECTORY_DOWNLOADS, Environment.DIRECTORY_MOVIES
-    ).map { Environment.getExternalStoragePublicDirectory(it) }
+    // Pasta em branco ou uma pasta geral inteira não entra na busca
+    val escolhidas = listOf(config.pastaVideo, config.pastaAudio)
+        .filter { it.trim('/', ' ').contains('/') }
+        .map { File(raiz, it) }
     val midias = setOf("mp3", "opus", "m4a", "aac", "ogg", "mp4", "mkv", "webm", "3gp", "mov", "flv")
-    return (escolhidas + pastas + gerais)
+    return (escolhidas + pastas)
         .flatMap { it.walkTopDown().toList() }
         .filter { it.isFile && it.extension.lowercase(Locale.ROOT) in midias }
         .distinctBy { it.name to it.length() }

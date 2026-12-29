@@ -1,3 +1,2 @@
-- Pede autorização ao abrir o histórico
-- Procura músicas e vídeos em Música, Download e Filmes
-- App menor para baixar e atualizar
+- Histórico mostra somente as pastas do Eletrodown
+- Miniaturas dos arquivos antigos
