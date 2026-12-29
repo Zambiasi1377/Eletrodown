@@ -25,10 +25,11 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 
-private const val ENDERECO = "https://api.github.com/repos/Zambiasi1377/Eletrodown/releases/latest"
+private const val ENDERECO = "https://github.com/Zambiasi1377/Eletrodown/releases/latest/download/version.json"
 
-private data class Versao(val numero: String, val novidades: String, val apkUrl: String)
+private data class Versao(val numero: String, val novidades: String, val apkUrl: String, val bytes: Long)
 
 private fun conectar(url: String): HttpURLConnection {
     val conexao = URL(url).openConnection() as HttpURLConnection
@@ -42,14 +43,11 @@ private fun conectar(url: String): HttpURLConnection {
 private fun buscarUltimaVersao(): Versao {
     val texto = conectar(ENDERECO).inputStream.bufferedReader().use { it.readText() }
     val json = JSONObject(texto)
-    val anexos = json.getJSONArray("assets")
-    val apk = (0 until anexos.length())
-        .map { anexos.getJSONObject(it) }
-        .first { it.getString("name").endsWith(".apk") }
     return Versao(
-        numero = json.getString("tag_name").removePrefix("v"),
-        novidades = json.optString("body"),
-        apkUrl = apk.getString("browser_download_url")
+        numero = json.getString("versionName"),
+        novidades = json.optString("notes"),
+        apkUrl = json.getString("apkUrl"),
+        bytes = json.optLong("sizeBytes")
     )
 }
 
@@ -138,7 +136,10 @@ fun PainelAtualizacoes() {
                     resultado.onSuccess {
                         if (maisNova(it.numero, atual)) {
                             nova = it
-                            mensagem = "Versão ${it.numero} disponível"
+                            val tamanho = if (it.bytes > 0) {
+                                String.format(Locale.forLanguageTag("pt-BR"), " (%.1f MB)", it.bytes / (1024.0 * 1024.0))
+                            } else ""
+                            mensagem = "Versão ${it.numero} disponível$tamanho"
                         } else {
                             mensagem = "Tu já está na versão mais nova."
                         }

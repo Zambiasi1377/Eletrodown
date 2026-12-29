@@ -1,6 +1,2 @@
-- Botão "Procurar atualizações" na aba Ajustes
-- Número da versão visível no app
-- Detalhes do download na tela
-- Correção dos arquivos duplicados
-- Pasta onde o arquivo foi salvo e tamanho estimado
-- Teste do atualizador
+- Mostra o tamanho do download ao procurar atualizações
+- Procura de atualizações sem o erro 403
