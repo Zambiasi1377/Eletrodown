@@ -1,2 +1,3 @@
-- Histórico mostra somente as pastas do Eletrodown
-- Miniaturas dos arquivos antigos
+- Área Música com músicas, álbuns e artistas
+- Reprodutor de vídeo e música dentro do app
+- Correção de artista e álbum com espaços no nome

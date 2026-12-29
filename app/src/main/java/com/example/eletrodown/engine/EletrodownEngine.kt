@@ -212,11 +212,11 @@ object EletrodownEngine {
             val metaArgs = buildList {
                 if (opcao.artistaPersonalizado.isNotBlank()) {
                     add("-metadata")
-                    add("artist=${opcao.artistaPersonalizado.trim()}")
+                    add(entreAspas("artist=${opcao.artistaPersonalizado.trim()}"))
                 }
                 if (opcao.albumPersonalizado.isNotBlank()) {
                     add("-metadata")
-                    add("album=${opcao.albumPersonalizado.trim()}")
+                    add(entreAspas("album=${opcao.albumPersonalizado.trim()}"))
                 }
             }
             if (metaArgs.isNotEmpty()) {
@@ -236,6 +236,9 @@ object EletrodownEngine {
         val status = YoutubeDL.getInstance().updateYoutubeDL(context, updateChannel)
         return status?.name ?: "ALREADY_UP_TO_DATE"
     }
+
+    /** Mantém o valor como um argumento só, mesmo com espaços ou apóstrofos. */
+    private fun entreAspas(valor: String) = "'" + valor.replace("'", "'\"'\"'") + "'"
 
     fun exportarParaPastaPublica(
         context: Context,

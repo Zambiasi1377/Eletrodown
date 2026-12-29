@@ -74,6 +74,10 @@ dependencies {
     // Thumbnails remotas e locais no Jetpack Compose
     implementation("io.coil-kt:coil-compose:2.7.0")
 
+    // Reprodutor de vídeo e música
+    implementation("androidx.media3:media3-exoplayer:1.11.1")
+    implementation("androidx.media3:media3-ui:1.11.1")
+
     // Motor yt-dlp + FFmpeg para Android
     implementation("io.github.junkfood02.youtubedl-android:library:0.17.2")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.17.2")

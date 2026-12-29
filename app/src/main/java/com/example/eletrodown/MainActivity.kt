@@ -32,6 +32,7 @@ import coil.compose.AsyncImage
 import com.example.eletrodown.data.*
 import com.example.eletrodown.engine.EletrodownEngine
 import com.example.eletrodown.ui.PainelAtualizacoes
+import com.example.eletrodown.ui.AreaMusica
 import com.example.eletrodown.ui.Miniatura
 import com.example.eletrodown.ui.PainelDetalhes
 import com.example.eletrodown.ui.PermissaoHistorico
@@ -324,7 +325,7 @@ fun EletrodownScaffold(
                         shape = RoundedCornerShape(14.dp)
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("todos" to "Todos", "video" to "Vídeo", "audio" to "Áudio").forEach { (id, rotulo) ->
+                        listOf("todos" to "Todos", "video" to "Vídeo", "audio" to "Música").forEach { (id, rotulo) ->
                             FilterChip(
                                 selected = filtroTipo == id,
                                 onClick = { filtroTipo = id },
@@ -340,12 +341,26 @@ fun EletrodownScaffold(
                             item.formato.contains(buscaHistorico, true)
                         bateTipo && bateBusca
                     }
+                    if (filtroTipo == "audio") {
+                        AreaMusica(
+                            itens = filtrados,
+                            modifier = Modifier.weight(1f),
+                            tocar = { caminhos, indice -> PlayerActivity.abrir(context, caminhos, indice, true) },
+                            enviar = { compartilharArquivo(context, it.arquivo) }
+                        )
+                    } else {
                     LazyColumn(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(filtrados, key = { it.caminho }) { item ->
-                            Card(modifier = Modifier.fillMaxWidth()) {
+                            Card(
+                                onClick = {
+                                    val fila = filtrados.filter { it.tipo == item.tipo }
+                                    PlayerActivity.abrir(context, fila.map { it.caminho }, fila.indexOf(item), item.tipo == "audio")
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 Row(
                                     modifier = Modifier.padding(12.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -377,6 +392,7 @@ fun EletrodownScaffold(
                                 }
                             }
                         }
+                    }
                     }
                 }
 
